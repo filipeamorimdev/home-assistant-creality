@@ -550,6 +550,13 @@ function printDetailsHtml(p) {
   );
 }
 
+/** Filament length, millimetres of 1 m or more as metres. */
+function fmtLength(value, unit) {
+  const u = unit || "mm";
+  if (normalizeUnit(u) === "mm" && value >= 1000) return `${num(value / 1000, 2)} m`;
+  return `${num(value, value >= 100 ? 0 : 1)} ${u}`;
+}
+
 function fmtUsed(used, unit) {
   const n = parseFloat(used);
   if (!Number.isFinite(n)) return "—";
@@ -4764,7 +4771,7 @@ const COMPACT_TAG = "creality-compact-card";
 // Config keys the compact card uses; all share their meaning with the full card.
 const COMPACT_KEYS = [
   "title", "status", "camera", "preview", "progress", "object", "layer", "total_layers", "job_time",
-  "time_left", "filament", "print_energy",
+  "time_left", "used_material", "filament", "print_energy",
   "printer_switch", "pause", "resume", "stop",
 ];
 
@@ -4775,12 +4782,12 @@ const COMPACT_LABELS = {
 
 const COMPACT_HELPERS = {
   preview: "Shown in the G-code tile while the G-code view is not available.",
-  print_energy: "Power (W) sensor of the printer's plug or room meter. The card shows the printer's share, without the power offset set on the full card (else the reading before the printer was switched on).",
+  print_energy: "Power (W) sensor of the printer's plug or room meter. The card shows the printer's share, without the power offset set on the full card (else the reading before the printer was switched on), and the energy the current print has used so far.",
 };
 
 /**
  * custom:creality-compact-card: camera, G-code view, status, progress, layers,
- * finish time and power in a small tile. Shares the full card's
+ * finish time, filament and energy used, and power in a small tile. Shares the full card's
  * camera, G-code profile, banner and power-on code by extending it.
  */
 class CrealityCompactCard extends CrealityCard {
@@ -4798,7 +4805,7 @@ class CrealityCompactCard extends CrealityCard {
         entity("status", "sensor"),
         entity("camera", "camera"),
         entity("preview", "image"),
-        group("print_group", "Print", ["progress", "object", "layer", "total_layers", "job_time", "time_left", "filament"]
+        group("print_group", "Print", ["progress", "object", "layer", "total_layers", "job_time", "time_left", "used_material", "filament"]
           .map((name) => entity(name, "sensor"))),
         group("power_group", "Power", [entity("print_energy", "sensor"), entity("printer_switch", "switch")]),
         group("print_actions_group", "Print actions", ["pause", "resume", "stop"].map((name) => entity(name, "button"))),
@@ -4956,12 +4963,11 @@ class CrealityCompactCard extends CrealityCard {
           .bar.paused > span { background: #fc6d09; }
           /* The shown stats share one row. */
           .stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
-          /* Phones: values keep the room, icons go. */
+          /* Phones: two stats per row; icons stay. */
           @container creality-compact (max-width: 400px) {
             .stat { padding: 5px 6px; }
-            .stat > ha-icon { display: none; }
           }
-          @container creality-compact (max-width: 360px) {
+          @container creality-compact (max-width: 420px) {
             .stats { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
           }
           .stat {
@@ -5049,6 +5055,8 @@ class CrealityCompactCard extends CrealityCard {
                 <div><span>ETA</span><b id="c-eta">—</b><small id="c-eta-left"></small></div></div>
               <div class="stat" id="stat-elapsed" data-more="job_time"><ha-icon icon="mdi:timer-outline"></ha-icon>
                 <div><span>Elapsed</span><b id="c-elapsed">—</b></div></div>
+              <div class="stat" id="stat-used" data-more="used_material"><ha-icon icon="mdi:printer-3d-nozzle"></ha-icon>
+                <div><span>Used</span><b id="c-used">—</b><small id="c-used-energy"></small></div></div>
               <div class="stat" id="stat-power" data-more="print_energy"><ha-icon icon="mdi:flash"></ha-icon>
                 <div><span id="c-power-label">Power</span><b id="c-power">—</b></div></div>
             </div>
@@ -5155,6 +5163,7 @@ class CrealityCompactCard extends CrealityCard {
       "stat-layer": !noJob && !!cfg.layer,
       "stat-eta": !noJob && !!cfg.time_left,
       "stat-elapsed": !noJob && !!cfg.job_time,
+      "stat-used": !noJob && !!(cfg.used_material || cfg.print_energy),
       "stat-power": !!cfg.print_energy,
     };
     for (const [id, visible] of Object.entries(stats)) show(id, visible);
@@ -5174,6 +5183,7 @@ class CrealityCompactCard extends CrealityCard {
     this._setText("c-elapsed", fmtDuration(this._val("job_time")));
     if (!this._prefsLoaded && cfg.print_energy && this._hass?.callWS) this._loadPowerOffset();
     this._syncPowerNow();
+    this._syncUsed(status, noJob);
 
     this._syncProfile();
     this._syncCameraViews();
@@ -5232,6 +5242,58 @@ class CrealityCompactCard extends CrealityCard {
     this._root.getElementById("stat-power").title = title;
   }
 
+  /**
+   * Filament and energy the current (or just finished) job has used. Energy is
+   * integrated from the power sensor's history like on the full card, at most
+   * once a minute; the job window is tracked in `_lastJobDraft`.
+   */
+  _syncUsed(status = this._val("status", ""), noJob = this._noJob(status)) {
+    if (!this._root?.getElementById("stat-used")) return;
+    const cfg = this._cfg;
+    const usedSt = this._st("used_material");
+    const usedN = parseFloat(usedSt?.state);
+    const filament = cfg.used_material && Number.isFinite(usedN) ? fmtLength(usedN, usedSt.attributes?.unit_of_measurement) : "";
+    let energy = "";
+    if (!noJob && this._cardMeter()) {
+      this._lastJobDraft = this._compactJob(status);
+      if (this._lastJobDraft) this._refreshMeterEnergy();
+      const kwh = this._backendEnergy()?.kwh;
+      energy = Number.isFinite(kwh) ? fmtEnergy(kwh) : "";
+    } else {
+      this._lastJobDraft = null;
+    }
+    // The power sensor alone puts the energy in the main line.
+    if (cfg.used_material) {
+      this._setText("c-used", filament || "—");
+      this._setText("c-used-energy", energy);
+    } else {
+      this._setText("c-used", energy || "—");
+      this._setText("c-used-energy", "");
+    }
+  }
+
+  /** Job window for the energy measurement: start time, job time and finish once terminal. */
+  _compactJob(status) {
+    const st = this._st("status");
+    const startTime = st?.attributes?.print_start_time ?? "";
+    const file = this._val("object") || st?.attributes?.file || "";
+    const jobKey = [this._cfg.status || "", startTime, st?.attributes?.print_id || "", file].join("|");
+    const raw = st?.attributes?.state_raw;
+    const terminal = raw != null
+      ? [2, 4].includes(Number(raw))
+      : ["completed", "stopped", "failed", "cancelled"].includes(String(status).toLowerCase());
+    const prev = this._lastJobDraft?.jobKey === jobKey ? this._lastJobDraft : null;
+    const timeSeconds = parseDurationSeconds(this._val("job_time"));
+    const finishedAt = terminal ? prev?.finishedAt || this._terminalAt() : undefined;
+    if (prev && prev.finishedAt === finishedAt) return prev;
+    return { jobKey, startTime, timeSeconds, finishedAt };
+  }
+
+  /** The full card redraws its energy line here; the compact card its Used stat. */
+  _trackEnergy() {
+    this._syncUsed();
+  }
+
   /** Read the power offset from the print-history preferences the full card saves. */
   async _loadPowerOffset() {
     this._prefsLoaded = true;
@@ -5286,7 +5348,7 @@ if (!window.customCards.some((card) => card.type === COMPACT_TAG)) {
   window.customCards.push({
     type: COMPACT_TAG,
     name: "Creality Printer (compact)",
-    description: "Camera, G-code view, status, layers, finish time and power in a small card",
+    description: "Camera, G-code view, status, layers, finish time, filament, energy and power in a small card",
     preview: true,
   });
 }

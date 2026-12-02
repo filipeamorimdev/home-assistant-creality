@@ -25,7 +25,7 @@ This project focuses on what happens around a print:
 ## Highlights
 
 - **Its own dashboard card.** A bundled command center with live camera, progress, temperatures and controls in one view. It is served by the integration and registered automatically; no separate frontend plugin or manual resource.
-- **A compact card too.** `custom:creality-compact-card` puts a camera preview (tap to enlarge), the G-code view, status, layers, ETA and power in half a dashboard section. See the [guide](docs/guide.md#the-compact-card).
+- **A compact card too.** `custom:creality-compact-card` puts a camera preview (tap to enlarge), the G-code view, status, layers, ETA, filament and energy used, and power in half a dashboard section. See the [guide](docs/guide.md#the-compact-card).
 - **Local only.** Everything runs on your LAN. Creality Cloud is never contacted. See [Privacy](#privacy) for what stays where.
 - **Printer power control.** Link a smart plug and the card switches to a compact offline view with a **Turn on printer** button while the printer is off.
 - **Cost and energy per print.** Pick a power or energy sensor and the card measures each print's energy from recorder history, subtracts the room's baseline for whole-room meters, and saves the print to history with material and electricity costs.

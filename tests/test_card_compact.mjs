@@ -50,11 +50,13 @@ const PRINTING = {
   'number.nozzle_target': { state: '210', attributes: {} },
   'sensor.bed': { state: '60.2', attributes: {} },
   'sensor.plug': { state: '123.4', attributes: { unit_of_measurement: 'W' } },
+  'sensor.used': { state: '4210', attributes: { unit_of_measurement: 'mm' } },
 };
 const CONFIG = {
   status: 'sensor.status', progress: 'sensor.progress', object: 'sensor.file', layer: 'sensor.layer',
   total_layers: 'sensor.layers', time_left: 'sensor.left', job_time: 'sensor.job', nozzle: 'sensor.nozzle',
   nozzle_target: 'number.nozzle_target', bed: 'sensor.bed', print_energy: 'sensor.plug',
+  used_material: 'sensor.used',
 };
 
 /** Run _update without the camera stream and G-code fetch. */
@@ -92,7 +94,7 @@ test('running job shows progress, layers, finish time and power', () => {
   assert.match(nodes['c-eta'].textContent, /^\d\d:\d\d$/);
   assert.equal(nodes['c-eta-left'].textContent, '20:00 left');
   assert.equal(nodes['c-elapsed'].textContent, '1:00:00');
-  for (const id of ['stat-layer', 'stat-eta', 'stat-elapsed', 'stat-power']) {
+  for (const id of ['stat-layer', 'stat-eta', 'stat-elapsed', 'stat-used', 'stat-power']) {
     assert.equal(nodes[id].hidden, false, id);
   }
   // No camera configured: the G-code tile has the media row to itself.
@@ -107,7 +109,7 @@ test('no job hides the job line and job stats but keeps power', () => {
   update(card);
   assert.equal(nodes['status-badge'].textContent, 'Idle');
   assert.equal(nodes.job.hidden, true);
-  for (const id of ['stat-layer', 'stat-eta', 'stat-elapsed']) assert.equal(nodes[id].hidden, true, id);
+  for (const id of ['stat-layer', 'stat-eta', 'stat-elapsed', 'stat-used']) assert.equal(nodes[id].hidden, true, id);
   for (const id of ['stat-power', 'stats']) assert.equal(nodes[id].hidden, false, id);
   assert.equal(nodes.media.classList.contains('single'), false);
 });
@@ -116,7 +118,7 @@ test('unconfigured entities are left out', () => {
   const { card, nodes } = compactCard({ status: 'sensor.status', layer: 'sensor.layer' }, PRINTING);
   update(card);
   assert.equal(nodes['stat-layer'].hidden, false);
-  for (const id of ['stat-eta', 'stat-elapsed', 'stat-power', 'file', 'pct', 'bar-row']) {
+  for (const id of ['stat-eta', 'stat-elapsed', 'stat-used', 'stat-power', 'file', 'pct', 'bar-row']) {
     assert.equal(nodes[id].hidden, true, id);
   }
 });
@@ -206,4 +208,27 @@ test('enlarged camera shows status, progress, layer and finish time', () => {
   card._syncEta('printing');
   card._syncZoomInfo();
   assert.match(nodes['camera-zoom-info'].textContent, /^Printing · 42% · Layer 12 \/ 150 · 20:00 left · ETA \d\d:\d\d$/);
+});
+
+test('used box shows filament and the energy measured for the job', () => {
+  const { card, nodes } = compactCard(CONFIG, PRINTING);
+  const measured = [];
+  card._refreshMeterEnergy = function () {
+    measured.push(this._meterJob());
+    this._meterEnergy = { jobKey: this._meterJob().jobKey, kwh: 0.125, quality: 'complete' };
+  };
+  card._syncUsed('printing', false);
+  assert.equal(nodes['c-used'].textContent, '4.21 m');
+  assert.equal(nodes['c-used-energy'].textContent, '0.125 kWh');
+  assert.equal(measured[0].finishedAt, undefined);
+  // Without a filament sensor the energy takes the main line.
+  card._cfg = { ...CONFIG, used_material: undefined };
+  card._syncUsed('printing', false);
+  assert.equal(nodes['c-used'].textContent, '0.125 kWh');
+  assert.equal(nodes['c-used-energy'].textContent, '');
+  // Finished: the energy window ends when the status turned terminal.
+  card._hass.states['sensor.status'] = { state: 'completed', last_changed: '2026-01-01T10:00:00Z',
+    attributes: { file: 'part.gcode', state_raw: 2 } };
+  card._syncUsed('completed', false);
+  assert.equal(card._meterJob().finishedAt, Date.parse('2026-01-01T10:00:00Z'));
 });

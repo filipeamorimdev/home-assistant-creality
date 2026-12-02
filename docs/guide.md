@@ -66,7 +66,7 @@ The card is delivered from `custom_components/creality/frontend/creality-card.js
 **Command center**
 
 - Bundled `custom:creality-card`, the dashboard command center, with a visual editor that discovers this integration's entities automatically
-- Bundled `custom:creality-compact-card` for overview dashboards: camera preview, G-code view, status, layers, ETA and power in a small tile
+- Bundled `custom:creality-compact-card` for overview dashboards: camera preview, G-code view, status, layers, ETA, filament / energy used and power in a small tile
 - Layout that adapts to the configured entities and to phone widths; camera status bar with print actions, and a large camera popup with snapshot and fullscreen
 - Completion / stopped banner, printer error and warning banner, temperature history chart
 - Optional printer power switch: compact offline view with a "Turn on printer" button
@@ -229,13 +229,15 @@ Print, Power and Print actions.
   is not available the printer's thumbnail (`preview`) stands in.
 - **Job line:** file name, progress percentage and bar, and Pause / Resume /
   Stop when they apply.
-- **Stats:** layer (current / total), ETA with the time left, elapsed time
-  and power.
+- **Stats:** layer (current / total), ETA with the time left, elapsed time,
+  **Used** (filament length from `used_material`, with the energy this print
+  has used below it; energy alone without `used_material`) and power. Icons stay
+  visible at every width; below about 420 px the stats wrap two per row.
 - **Banners:** printer errors / warnings and filament runout, as one-line
   versions of the full card's banners (a warning dismissed on either card stays
   dismissed on both).
 
-With no job running, the job line and the layer, ETA and elapsed stats are
+With no job running, the job line and the layer, ETA, elapsed and used stats are
 hidden (power stays) and the G-code tile reads "No printing job running". Anything whose
 entity is not configured is left out. With a `printer_switch`, a powered-off or
 disconnected printer shows the offline notice and **Turn on printer** button.
@@ -246,6 +248,9 @@ offset** set on the full card, or else minus the meter's reading just before the
 printer was last switched on (refreshed every 5 minutes). With a dedicated smart
 plug that is simply its reading; hover the value to see the meter reading and
 offset. An energy counter (Wh / kWh) has no live power, so its total is shown.
+The print's energy in the Used stat is integrated from the sensor's recorder
+history like on the full card (same power offset), refreshed once a minute and
+fixed once the print finishes.
 
 ```yaml
 type: custom:creality-compact-card
@@ -259,6 +264,7 @@ layer: sensor.ender_3_v3_ke_working_layer
 total_layers: sensor.ender_3_v3_ke_total_layers
 job_time: sensor.ender_3_v3_ke_print_job_time
 time_left: sensor.ender_3_v3_ke_print_time_left
+used_material: sensor.ender_3_v3_ke_used_material_length
 filament: sensor.ender_3_v3_ke_filament_status
 print_energy: sensor.printer_plug_power
 printer_switch: switch.printer_plug
